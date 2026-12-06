@@ -385,9 +385,9 @@ local function VisibleSpells()
 	return Private.AuraSpells.MatchingSpells(selectedGroup, query)
 end
 
---- What a spell row shows, given an ID the client may not have cached yet. A missing name is not an
---- error: `C_Spell.GetSpellName` answers nil until the client has the data, so the ID stands in and the
---- next pass picks up the real one.
+--- What a spell row shows, given an ID that may name no spell. A missing name is not an error: the ID
+--- stands in. Before 12.2 `C_Spell.GetSpellName` also answers nil until the client has cached the data,
+--- and the next pass picks up the real one; from 12.2 spell data is always loaded.
 ---
 --- The texture is a **file ID** when the spell has one and a path when it does not, which is why the
 --- annotation admits both.
