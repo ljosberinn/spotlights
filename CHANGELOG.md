@@ -17,3 +17,4 @@ v1.2.1
 - spotlights can glow around their frame while an aura is up, set per category under Auras > Appearance > Frame Glow, with a warning when more than one glow is on
 - hovering a spotlight that has just appeared no longer throws a Lua error about `C_TooltipInfo.GetUnit`
 - a spotlight the grid shows on its own is now styled right away rather than on the next roster change
+- 12.1.7 and 12.2 compatibility
