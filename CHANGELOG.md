@@ -14,3 +14,7 @@ v1.2.2
 - hovering a spotlight that has just appeared no longer throws a Lua error about `C_TooltipInfo.GetUnit`
 - a spotlight the grid shows on its own is now styled right away rather than on the next roster change
 - 12.2 compatibility
+- spotlights now do far less work on every health update and roster change
+- spotlights no longer keep the previous player's name after the group changed while the grid was hidden
+- spotlights growing from the center no longer sit off-center after a resize until the next roster change
+- a name or health text font provided by another addon is now applied as soon as that addon loads it

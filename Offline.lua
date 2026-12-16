@@ -21,19 +21,6 @@ local offlineSince = {}
 ---@type FunctionContainer?
 local ticker
 
---- How long we have observed a player offline, or nil when they are not tracked.
----@param guid string
----@return number? seconds
-function Private.Offline.SecondsOffline(guid)
-	local since = offlineSince[guid]
-
-	if not since then
-		return nil
-	end
-
-	return GetTime() - since
-end
-
 --- One ticker rather than a `C_Timer.After` per disconnect, which would leave stale timers behind a
 --- setting change and create twenty objects when a raid drops at once.
 ---
@@ -132,6 +119,34 @@ local function Settle(changed)
 	UpdateTicker()
 end
 
+--- Whether the roster moved since the last `Scan`, which a burst of roster events then runs once.
+local scanPending = false
+
+local function RunPendingScan()
+	if scanPending then
+		scanPending = false
+
+		Settle(Scan())
+	end
+end
+
+Private.Events.RegisterHandler(DeferralKey.OfflineScan, RunPendingScan)
+
+--- How long we have observed a player offline, or nil when they are not tracked.
+---@param guid string
+---@return number? seconds
+function Private.Offline.SecondsOffline(guid)
+	RunPendingScan()
+
+	local since = offlineSince[guid]
+
+	if not since then
+		return nil
+	end
+
+	return GetTime() - since
+end
+
 --- Re-decides whether the ticker should run, for a caller that changed the setting under it.
 function Private.Offline.Reevaluate()
 	UpdateTicker()
@@ -160,7 +175,9 @@ Private.Events.RegisterEvent("UNIT_CONNECTION", function(unit)
 end)
 
 Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", function()
-	Settle(Scan())
+	scanPending = true
+
+	Private.Events.Request(DeferralKey.OfflineScan)
 end)
 
 Private.Events.RegisterEvent("PLAYER_LOGIN", function()

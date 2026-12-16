@@ -126,6 +126,11 @@ LSM.RegisterCallback(Private.Media, "LibSharedMedia_Registered", function(_, med
 		Private.SlotHeader.ForEachChild(function(child)
 			child:UpdateBorder()
 		end)
+	elseif mediatype == FONT and (appearance.nameFont == key or appearance.healthTextFont == key) then
+		Private.SlotHeader.ForEachChild(function(child)
+			child:UpdateNameStyle()
+			child:UpdateHealthTextStyle()
+		end)
 	else
 		return
 	end

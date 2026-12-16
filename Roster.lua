@@ -36,6 +36,18 @@ local ownZone
 local scanned = 0
 local skipped = 0
 
+--- Whether the group has changed since the last scan. Roster events come in bursts, so the scan waits for
+--- the first reader.
+local stale = false
+
+--- `GetTime` at the last scan, which stands still within a frame.
+---@type number?
+local scannedAt
+
+--- `Private.Roster.List`'s answer for the current scan.
+---@type { guid: string, name: string }[]?
+local sorted
+
 --- Records one member, or counts them as skipped.
 ---
 --- `issecretvalue` comes before the nil checks, since comparing a secret is itself an error. Name and GUID
@@ -108,12 +120,23 @@ local function KnownZone(zone)
 	return zone
 end
 
---- Rescans the group. Plain table work, so legal in combat and cheap enough to run on every roster event.
+--- Rescans the group. Plain table work, so legal in combat.
 ---
 --- The two branches mirror `GetGroupHeaderType` (SecureGroupHeaders.lua:261-287): a raid wins over a party
 --- for the same group, and the party walk stops at `GetNumSubgroupMembers`, which excludes the player.
 --- Solo scans nothing, because no header renders solo.
+---
+--- Answers from the scan this frame has already had, since a roster event's first reader and the registry's
+--- own pass land in the same one.
 function Private.Roster.Rebuild()
+	local now = GetTime()
+
+	if scannedAt == now and not stale then
+		return
+	end
+
+	scannedAt = now
+
 	table.wipe(nameByGuid)
 	table.wipe(guidByName)
 	table.wipe(classByGuid)
@@ -123,6 +146,8 @@ function Private.Roster.Rebuild()
 	ownZone = nil
 	scanned = 0
 	skipped = 0
+	stale = false
+	sorted = nil
 
 	if IsInRaid() then
 		local playerGuid = UnitGUID("player")
@@ -165,6 +190,13 @@ function Private.Roster.Rebuild()
 	end
 end
 
+--- What every reader of the maps above opens with.
+local function Freshen()
+	if stale then
+		Private.Roster.Rebuild()
+	end
+end
+
 --- The name for a GUID, and whether it came from the group roster.
 ---
 --- **Only a roster-sourced name may be written back into a slot**: GetPlayerInfoByGUID returns name and
@@ -172,6 +204,8 @@ end
 ---@param guid string
 ---@return string? name, boolean fromRoster
 function Private.Roster.GetName(guid)
+	Freshen()
+
 	local name = nameByGuid[guid]
 
 	if name then
@@ -196,6 +230,8 @@ end
 ---@param name string
 ---@return string? guid
 function Private.Roster.GetGuid(name)
+	Freshen()
+
 	return guidByName[name]
 end
 
@@ -209,6 +245,8 @@ end
 ---@param guid string
 ---@return boolean
 function Private.Roster.IsElsewhere(guid)
+	Freshen()
+
 	local zone = zoneByGuid[guid]
 
 	if not zone or not ownZone or zone == ownZone or not IsInRaid() or not IsInInstance() then
@@ -224,6 +262,8 @@ end
 ---@param guid string
 ---@return string? class
 function Private.Roster.GetClass(guid)
+	Freshen()
+
 	local class = classByGuid[guid]
 
 	if class then
@@ -249,6 +289,8 @@ end
 ---@param guid string
 ---@return string? token
 local function TokenFor(guid)
+	Freshen()
+
 	local index = raidIndexByGuid[guid]
 
 	if index then
@@ -328,6 +370,8 @@ function Private.Roster.Resolve(input)
 		return nil
 	end
 
+	Freshen()
+
 	local wanted = string.lower(input)
 
 	-- pairs is legal because Rebuild drops every entry whose name or GUID was secret. A table that may hold
@@ -354,8 +398,16 @@ end
 --- Every scanned group member as `{ guid, name }`, sorted by name -- a hash-order list of thirty reshuffles
 --- on every rebuild and becomes unusable to click in. No class: `GetClass` answers for any GUID, and a
 --- second path to it would go stale differently.
+---
+--- Read-only: the same table answers until the next scan.
 ---@return { guid: string, name: string }[]
 function Private.Roster.List()
+	Freshen()
+
+	if sorted then
+		return sorted
+	end
+
 	local list = {}
 
 	for guid, name in pairs(nameByGuid) do
@@ -366,10 +418,14 @@ function Private.Roster.List()
 		return a.name < b.name
 	end)
 
+	sorted = list
+
 	return list
 end
 
-Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", Private.Roster.Rebuild)
+Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", function()
+	stale = true
+end)
 
 -- Login is the one moment a group exists that no roster event has announced to us. Owned here rather than
 -- by a consumer, because this file loads before all of them and the bus dispatches in registration order,
@@ -380,5 +436,7 @@ Private.Events.RegisterEvent("PLAYER_LOGIN", Private.Roster.Rebuild)
 --- was secret. A nonzero skip count is the rated-PvP case.
 ---@return integer scanned, integer skipped
 function Private.Roster.GetStats()
+	Freshen()
+
 	return scanned, skipped
 end

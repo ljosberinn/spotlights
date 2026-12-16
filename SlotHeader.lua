@@ -31,42 +31,48 @@ local function BuildInitialConfig(width, height)
 	return string.format("self:SetWidth(%d) self:SetHeight(%d)", width, height)
 end
 
---- Applies the attribute set for one slot. Out of combat only.
+--- Names the one player a header shows, or nobody. Out of combat only.
 ---
---- groupFilter and roleFilter must stay nil, and nameList must never *become* nil: with all three
---- unset, SecureGroupHeader_Update falls back to groupFilter "1,2,3,4,5,6,7,8" and renders the
---- entire group into this one slot -- a party included, since every party member reports subgroup 1.
---- Blank slots get the sentinel.
+--- nameList must never *become* nil: with groupFilter and roleFilter unset as well,
+--- SecureGroupHeader_Update falls back to groupFilter "1,2,3,4,5,6,7,8" and renders the entire group into
+--- this one slot -- a party included, since every party member reports subgroup 1. Blank slots get the
+--- sentinel.
 ---@param header Frame
 ---@param nameList string?
+function Private.SlotHeader.ApplyNameList(header, nameList)
+	SetAttributeIfChanged(header, "nameList", nameList or SENTINEL)
+end
+
+--- The attributes a header keeps for life, written to one that is still hidden. groupFilter and roleFilter
+--- must stay nil -- see `ApplyNameList`.
+---@param header Frame
 ---@param width number
 ---@param height number
-function Private.SlotHeader.ApplyAttributes(header, nameList, width, height)
-	SetAttributeIfChanged(header, "template", "SpotlightsUnitFrameTemplate")
-	SetAttributeIfChanged(header, "templateType", "Button")
-	SetAttributeIfChanged(header, "sortMethod", "NAMELIST")
-	SetAttributeIfChanged(header, "point", "TOPLEFT")
-	SetAttributeIfChanged(header, "initialConfigFunction", BuildInitialConfig(width, height))
+local function InitAttributes(header, width, height)
+	header:SetAttribute("template", "SpotlightsUnitFrameTemplate")
+	header:SetAttribute("templateType", "Button")
+	header:SetAttribute("sortMethod", "NAMELIST")
+	header:SetAttribute("point", "TOPLEFT")
+	header:SetAttribute("initialConfigFunction", BuildInitialConfig(width, height))
 
 	-- The template brings `showRaid`; this is the other half of "any group we render for", and the two do
 	-- not overlap because GetGroupHeaderType tests the raid first (SecureGroupHeaders.lua:266-272).
 	--
 	-- `showPlayer` and `showSolo` stay unset, which starts the party walk at index 1 rather than 0 -- so the
 	-- player is never a spotlight -- and leaves a solo player with no kind at all.
-	SetAttributeIfChanged(header, "showParty", true)
+	header:SetAttribute("showParty", true)
 
 	-- No `auraContainerTemplate`, deliberately: it builds exactly one container per child at
 	-- header-creation time (SecureGroupHeaders.lua:111-112). Four independently positioned displays need
 	-- four rectangles, a container's rect being the only transform above the aura button's access
 	-- restriction, and `Private.Auras` builds one only for a switched-on display on an occupied spotlight.
-	SetAttributeIfChanged(header, "nameList", nameList or SENTINEL)
+	Private.SlotHeader.ApplyNameList(header, nil)
 end
 
 --- Pushes new child dimensions into a header. Out of combat only.
 ---
 --- Only affects children created *after* this call, since initialConfigFunction runs once per child;
---- existing ones are resized by ApplyChildConfig, which Layout runs in the same pass. Kept separate from
---- ApplyAttributes so a geometry change need not know the header's current nameList.
+--- existing ones are resized by ApplyChildConfig, which Layout runs in the same pass.
 ---@param header Frame
 ---@param width number
 ---@param height number
@@ -117,8 +123,11 @@ function Private.SlotHeader.InitChild(child)
 		self:UpdateNameVisibility()
 	end)
 
-	-- After CreateAbsorbBar, which is what there is to apply the showAbsorb setting to.
+	-- After CreateAbsorbBar, which is what there is to apply the showAbsorb setting to. The text styles
+	-- belong here too: assigning a unit writes only what the unit decides.
 	child:UpdateTexture()
+	child:UpdateNameStyle()
+	child:UpdateHealthTextStyle()
 
 	-- Wired by hand rather than through SecureUnitButton_OnLoad, two of whose three attributes are hazards.
 	--
@@ -153,6 +162,11 @@ function Private.SlotHeader.InitChild(child)
 	child:OnUnitAttributeChanged(child:GetAttribute("unit"))
 end
 
+--- The child of every header that has one set up, so a sweep over the grid costs no attribute reads. A
+--- header never replaces its first child.
+---@type table<Frame, SpotlightsUnitFrame>
+local initialised = {}
+
 --- Catches a child the header created on its own. `SecureGroupHeader_Update` *is* the header's OnShow,
 --- and the container's visibility driver performs that show from inside the restricted environment with
 --- no Lua of ours on the stack -- so this hook is the only thing that sees such a child appear before the
@@ -175,12 +189,11 @@ end
 --- combat but SetAttribute, SetPoint and Show on a protected frame are not.
 ---@param index integer
 ---@param parent Frame
----@param nameList string?
 ---@param width number
 ---@param height number
 ---@return Frame
-local function CreateHeader(index, parent, nameList, width, height)
-	-- SecureRaidGroupHeaderTemplate is SecureGroupHeaderTemplate plus showRaid; ApplyAttributes adds
+local function CreateHeader(index, parent, width, height)
+	-- SecureRaidGroupHeaderTemplate is SecureGroupHeaderTemplate plus showRaid; InitAttributes adds
 	-- `showParty`. Outside a group GetGroupHeaderType returns no kind and the child hides itself.
 	local header = CreateFrame(
 		"Frame",
@@ -191,13 +204,15 @@ local function CreateHeader(index, parent, nameList, width, height)
 
 	header:SetRoundLayoutToNearestPixel(true)
 
-	Private.SlotHeader.ApplyAttributes(header, nameList, width, height)
+	-- Shown from birth, and a visible header scans the roster on every attribute write.
+	header:Hide()
+
+	InitAttributes(header, width, height)
 
 	header:HookScript("OnShow", OnHeaderShow)
 
-	-- OnShow is wired straight to SecureGroupHeader_Update in XML, which creates child1. The explicit
-	-- pass below is not covered by the hook: a header created while the container is already visible is
-	-- shown from birth, so `Show` is a no-op and child1 came out of ApplyAttributes' own update instead.
+	-- OnShow is wired straight to SecureGroupHeader_Update in XML, which creates child1 -- unless the
+	-- container is hidden, in which case the child waits for it to appear.
 	header:Show()
 
 	Private.SlotHeader.EnsureChild(header)
@@ -215,13 +230,17 @@ end
 ---@param header Frame
 ---@return boolean initialised
 function Private.SlotHeader.EnsureChild(header)
-	local child = header:GetAttribute("child1") --[[@as SpotlightsUnitFrame?]]
-
-	if not child or child.spotlightsInitialised then
+	if initialised[header] then
 		return false
 	end
 
-	child.spotlightsInitialised = true
+	local child = header:GetAttribute("child1") --[[@as SpotlightsUnitFrame?]]
+
+	if not child then
+		return false
+	end
+
+	initialised[header] = child
 
 	Private.SlotHeader.InitChild(child)
 
@@ -263,7 +282,7 @@ function Private.SlotHeader.Acquire(index, width, height)
 		return header
 	end
 
-	header = CreateHeader(index, Private.Container.Get(), nil, width, height)
+	header = CreateHeader(index, Private.Container.Get(), width, height)
 	pool[index] = header
 
 	return header
@@ -289,17 +308,17 @@ function Private.SlotHeader.CellUnderCursor()
 end
 
 --- Runs `callback` over every initialised child in the pool, for changes that apply to every spotlight at
---- once. The walk knows two things worth not duplicating: `child1` may be absent, and an uninitialised
---- child must not be touched.
+--- once. The walk knows two things worth not duplicating: a header may have no child, and an uninitialised
+--- one must not be touched.
 ---
 --- The index passed alongside is the cell, not the slot -- with `allowGaps` off the two differ, and a
 --- caller acting on the model must put it through `Private.Registry.SlotOfCell`.
 ---@param callback fun(child: SpotlightsUnitFrame, cell: integer)
 function Private.SlotHeader.ForEachChild(callback)
 	for i = 1, #pool do
-		local child = pool[i]:GetAttribute("child1") --[[@as SpotlightsUnitFrame?]]
+		local child = initialised[pool[i]]
 
-		if child and child.spotlightsInitialised then
+		if child then
 			callback(child, i)
 		end
 	end
