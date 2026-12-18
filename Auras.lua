@@ -1903,20 +1903,37 @@ local function CreateDisplay(child, feature, display, config)
 	}
 end
 
---- Shows one live aura container only while its unit is assistable by the player.
+--- Shows a spotlight's live aura containers only while its unit is assistable by the player.
 ---
 --- **A privacy gate, not a cosmetic one.** Blizzard deliberately skips identity candidate filters for
 --- non-assistable units, so a container left visible on one would parse and display helpful auras these
---- displays exist to hide. Every path that puts a container on screen passes through here.
+--- displays exist to hide. Every path that puts a container on screen passes through here, with
+--- `assistable` unset on the record of one that has not been settled yet.
 ---
 --- Not folded into `ApplyAnchor`: user enablement belongs to the anchor, assistability to the
 --- container's lifetime, and a rebuild replaces the container while keeping the anchor.
----@param container SpotlightsAuraContainer
+---
+--- Compared before writing, and iterated without `ForEachDisplay`'s callback, because `UNIT_FLAGS` fires for
+--- everyone who enters or leaves combat.
 ---@param child SpotlightsUnitFrame
-local function ApplyAssistability(container, child)
-	local unit = child.unit
+function Private.Auras.UpdateAssistability(child)
+	local built = child.spotlightsAuras
 
-	container:SetShown(unit ~= nil and UnitCanAssist("player", unit))
+	if not built then
+		return
+	end
+
+	local unit = child.unit
+	local assistable = unit ~= nil and UnitCanAssist("player", unit)
+
+	for _, featureBuilt in pairs(built) do
+		for _, record in pairs(featureBuilt) do
+			if record.assistable ~= assistable then
+				record.assistable = assistable
+				record.container:SetShown(assistable)
+			end
+		end
+	end
 end
 
 --- Replaces a display's container and button with a fresh pair styled from the current settings.
@@ -1946,7 +1963,8 @@ local function RebuildDisplay(child, feature, display, config, record)
 
 	-- `Apply` settled assistability on the container being *replaced*, so without this the fresh one
 	-- stays visible on a non-assistable unit until some later sweep.
-	ApplyAssistability(container, child)
+	record.assistable = nil
+	Private.Auras.UpdateAssistability(child)
 
 	-- Recomputed, not carried over: the usual reason to be here is that the fallen-back key has just
 	-- been registered, and a stale set would rebuild again on that key's next registration.
@@ -2017,19 +2035,12 @@ local function ApplyGrowDirection(featureKey, displayKey, growDirection)
 	end)
 end
 
---- The iterator only; what "in line" means lives in `ApplyAssistability`, which a rebuild calls for a
---- single replacement container with no record to iterate over yet.
+--- Parses a spotlight's auras from scratch, for a unit token that means someone else than it did.
+--- `SetUnit` returns early on the token it already holds.
 ---@param child SpotlightsUnitFrame
-function Private.Auras.UpdateAssistability(child)
+function Private.Auras.Rescan(child)
 	ForEachDisplay(child, function(record)
-		ApplyAssistability(record.container, child)
-	end)
-end
-
---- Revalidates every built spotlight after a global relationship or unit assignment change.
-function Private.Auras.RefreshAssistability()
-	Private.SlotHeader.ForEachChild(function(child)
-		Private.Auras.UpdateAssistability(child)
+		record.container:UpdateAllAuras()
 	end)
 end
 
@@ -2313,9 +2324,6 @@ function Private.Auras.Apply()
 end
 
 Private.Events.RegisterHandler(DeferralKey.Auras, Private.Auras.Apply)
-
-Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", Private.Auras.RefreshAssistability)
-Private.Events.RegisterEvent("PLAYER_ENTERING_WORLD", Private.Auras.RefreshAssistability)
 
 --- What the player casts to toggle Sense Power, which is **not** the ID the displays track. 361022 is
 --- what the toggle puts on the allies it senses; 361021 is the toggle itself, and the only one of the

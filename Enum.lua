@@ -58,9 +58,11 @@ Private.Enum.AuraGrowDirection = {
 ---@enum DeferralKey
 Private.Enum.DeferralKey = {
 	Config = "config",
+	OfflineScan = "offlineScan",
 	Offline = "offline",
 	Build = "build",
 	Registry = "registry",
+	Occupants = "occupants",
 	Geometry = "geometry",
 	Layout = "layout",
 	Position = "position",
@@ -75,7 +77,9 @@ Private.Enum.DeferralKey = {
 --- option table it may have changed; geometry must never run against a roster the registry has not rebuilt.
 ---
 --- Offline follows Config and precedes Build, since it reads that same option table and mutates the slot
---- list Build and Refresh then read.
+--- list Build and Refresh then read. OfflineScan is what finds it something to do.
+---
+--- Occupants follows Registry, which may just have handed a header someone else.
 ---
 --- Position is last of the geometry passes because clamping needs the container's *final* size, which
 --- Layout decides. NameStrata follows it because a name layer set to inherit takes the strata Position just
@@ -86,9 +90,11 @@ Private.Enum.DeferralKey = {
 --- everything else.
 Private.Enum.DeferralOrder = {
 	Private.Enum.DeferralKey.Config,
+	Private.Enum.DeferralKey.OfflineScan,
 	Private.Enum.DeferralKey.Offline,
 	Private.Enum.DeferralKey.Build,
 	Private.Enum.DeferralKey.Registry,
+	Private.Enum.DeferralKey.Occupants,
 	Private.Enum.DeferralKey.Geometry,
 	Private.Enum.DeferralKey.Layout,
 	Private.Enum.DeferralKey.Position,

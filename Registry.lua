@@ -113,7 +113,7 @@ local function AutoRemoveRoles()
 	local layout = Private.Layout.GetConfig()
 	local roles = layout and layout.autoRemoveRoles
 
-	if not slots or not roles then
+	if not slots or not roles or not (roles.TANK or roles.HEALER or roles.DAMAGER) then
 		return false
 	end
 
@@ -284,7 +284,7 @@ local function Favorites()
 	local favorites = Private.DB and Private.DB.favorites
 	local layout = Private.Layout.GetConfig()
 
-	if not slots or not favorites or not layout then
+	if not slots or not favorites or not layout or table.isempty(favorites) then
 		return false
 	end
 
@@ -421,6 +421,10 @@ local function RunSweeps()
 	return removed or starred or added
 end
 
+--- The grid geometry was last requested for. Tables by identity, which is what a profile import changes.
+---@type SpotlightsLayoutConfig?, integer?
+local laidOutConfig, laidOutCount
+
 --- Schedules the model onto the headers. Both keys, always: `Build` creates or grows the pool, `Refresh`
 --- applies the model to it, and `DeferralOrder` guarantees that sequence within one pass.
 ---
@@ -437,9 +441,23 @@ local function Apply()
 	Private.Events.Request(DeferralKey.Build)
 	Private.Events.Request(DeferralKey.Registry)
 
+	local slots = Slots()
+	local layout = Private.Layout.GetConfig()
+	local count = slots and #slots
+
 	-- Geometry follows registry in DeferralOrder, so a slot added here is anchored in the same pass
 	-- it is created rather than on the next unrelated event.
-	Private.Layout.Request()
+	--
+	-- Only for a grid of another size: who stands in which cell moves no cell, and this runs on every roster
+	-- event. The previews are the exception, since each is drawn from its slot.
+	if layout ~= laidOutConfig or count ~= laidOutCount then
+		laidOutConfig, laidOutCount = layout, count
+
+		Private.Layout.Request()
+	else
+		Private.Preview.Restyle()
+		Private.AuraPreview.Restyle()
+	end
 end
 
 local containerHooked = false
@@ -612,21 +630,26 @@ local function ResolveCells(slots, layout)
 	return byCell
 end
 
+--- What each header was last told to show, so the cells a roster event leaves alone cost nothing. Nothing
+--- else writes a header's `nameList` or leaves it in another shown state.
+---@type table<integer, string|false>
+local appliedByCell = {}
+
 --- Writes one resolved cell onto its header.
----@param header Frame
+---@param index integer
 ---@param name string|false
----@param config table<string, any>
-local function ApplySlot(header, name, config)
+local function ApplySlot(index, name)
+	local header = Private.SlotHeader.Get(index)
+
+	if not header or appliedByCell[index] == name then
+		return
+	end
+
 	local occupied = name ~= false
 
 	-- Attributes before visibility: every attribute write on a visible header runs a full synchronous
 	-- roster scan, so writing while hidden and showing once is one scan instead of several.
-	Private.SlotHeader.ApplyAttributes(
-		header,
-		occupied and name or nil,
-		config.frameWidth,
-		config.frameHeight
-	)
+	Private.SlotHeader.ApplyNameList(header, name or nil)
 
 	-- **An occupied slot stays visible even while its player is absent.** A hidden header early-outs
 	-- before its roster scan, and that scan is the entire mechanism catching a player who rejoins
@@ -643,6 +666,8 @@ local function ApplySlot(header, name, config)
 	if occupied then
 		Private.SlotHeader.EnsureChild(header)
 	end
+
+	appliedByCell[index] = name
 end
 
 --- Applies the model to the headers. The only writer of `nameList` anywhere in the addon.
@@ -659,7 +684,6 @@ local function Refresh()
 
 	Private.Roster.Rebuild()
 
-	local config = Private.FrameConfig.Get()
 	local layout = Private.Layout.GetConfig()
 
 	if not layout then
@@ -679,11 +703,7 @@ local function Refresh()
 			return
 		end
 
-		local header = Private.SlotHeader.Get(i)
-
-		if header then
-			ApplySlot(header, byCell[i] or false, config)
-		end
+		ApplySlot(i, byCell[i] or false)
 	end
 
 	-- Headers past the configured count. Frames cannot be destroyed, so removing a slot leaves its header
@@ -694,10 +714,7 @@ local function Refresh()
 			return
 		end
 
-		local header = Private.SlotHeader.Get(i) --[[@as Frame]]
-
-		Private.SlotHeader.ApplyAttributes(header, nil, config.frameWidth, config.frameHeight)
-		header:Hide()
+		ApplySlot(i, false)
 	end
 end
 
@@ -921,8 +938,6 @@ function Private.Registry.Rescan()
 		return 0
 	end
 
-	local config = Private.FrameConfig.Get()
-
 	-- Resolved rather than read straight off the slots: with gaps off, header i holds the i-th present
 	-- player, so bouncing `slots[i].name` would re-point half the grid at the wrong people.
 	local byCell = ResolveCells(slots, layout)
@@ -933,8 +948,8 @@ function Private.Registry.Rescan()
 		local header = Private.SlotHeader.Get(i)
 
 		if header and name then
-			Private.SlotHeader.ApplyAttributes(header, nil, config.frameWidth, config.frameHeight)
-			Private.SlotHeader.ApplyAttributes(header, name, config.frameWidth, config.frameHeight)
+			Private.SlotHeader.ApplyNameList(header, nil)
+			Private.SlotHeader.ApplyNameList(header, name)
 
 			count = count + 1
 		end

@@ -498,7 +498,6 @@
 ---@class SpotlightsUnitFrame : Button
 ---@field unit string?
 ---@field displayedUnit string?
----@field spotlightsInitialised boolean?
 ---@field background Texture
 ---@field name FontString
 ---@field healthText FontString
@@ -512,6 +511,9 @@
 ---@field tempMaxHealthLoss StatusBar
 ---@field spotlightsAbsorbBar StatusBar?
 ---@field spotlightsNameLayer Frame? the frame the name is drawn in, so `nameStrata` has something to raise
+---@field spotlightsGuid string? who `unit` named when the frame was last drawn for it, nil when that is secret
+---@field spotlightsDead boolean? the state the colour and fade were last drawn for, nil when they are owed
+---@field spotlightsLost number? the temporary maximum-health loss the health bar is anchored for, nil when the anchors are owed
 ---@field spotlightsHovered boolean? ours, from the hooked OnEnter/OnLeave — never a secret
 ---@field spotlightsAuras table<string, table<string, SpotlightsAuraDisplay>>? feature key -> display key -> display, built lazily
 ---@field spotlightsClickCasts table<string, string>? the click-cast attributes this child currently holds, so a removed binding can be cleared from the name it actually took
@@ -520,12 +522,17 @@
 ---@field OnEvent fun(self: SpotlightsUnitFrame, event: string)
 ---@field OnUnitAttributeChanged fun(self: SpotlightsUnitFrame, value: string?)
 ---@field UpdateAll fun(self: SpotlightsUnitFrame)
----@field UpdateHealthValues fun(self: SpotlightsUnitFrame)
+---@field RefreshOccupant fun(self: SpotlightsUnitFrame, force: boolean)
+---@field UpdateMaxHealth fun(self: SpotlightsUnitFrame)
+---@field UpdateHealth fun(self: SpotlightsUnitFrame)
 ---@field UpdateHealthColor fun(self: SpotlightsUnitFrame)
 ---@field UpdateName fun(self: SpotlightsUnitFrame)
 ---@field UpdateNameStyle fun(self: SpotlightsUnitFrame)
+---@field UpdateNameColor fun(self: SpotlightsUnitFrame)
 ---@field UpdateNameVisibility fun(self: SpotlightsUnitFrame)
 ---@field UpdateHealthText fun(self: SpotlightsUnitFrame)
+---@field UpdateHealthTextStyle fun(self: SpotlightsUnitFrame)
+---@field UpdateHealthTextColor fun(self: SpotlightsUnitFrame)
 ---@field UpdateTexture fun(self: SpotlightsUnitFrame)
 ---@field UpdateBorder fun(self: SpotlightsUnitFrame)
 ---@field UpdateSelectionHighlight fun(self: SpotlightsUnitFrame)
@@ -549,6 +556,7 @@
 ---@class SpotlightsAuraContainer : Frame
 ---@field GetUnit fun(self: SpotlightsAuraContainer): string
 ---@field SetUnit fun(self: SpotlightsAuraContainer, unit: string) asserts on a non-string
+---@field UpdateAllAuras fun(self: SpotlightsAuraContainer)
 ---@field SetEditModePreviewEnabled fun(self: SpotlightsAuraContainer, enabled: boolean)
 ---@field AddAuraGroup fun(self: SpotlightsAuraContainer, groupKey: string, filterString: string, options: table)
 ---@field AddAuraSlot fun(self: SpotlightsAuraContainer, slotKey: string, filterString: string, options: table): table
@@ -662,6 +670,7 @@
 ---@field builtWidth number
 ---@field builtHeight number
 ---@field unresolved table<string, true>
+---@field assistable boolean? whether the container is shown, nil for one `UpdateAssistability` has yet to settle
 
 ---@class SpotlightsSlashCommand
 ---@field name string

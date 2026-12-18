@@ -5,7 +5,8 @@ local _, Private = ...
 --- be reachable there.
 SpotlightsUnitFrameMixin = {}
 
---- Registered per unit by the attribute mirror. Keep this set equal to the handled set.
+--- Registered per unit by the attribute mirror. Keep this set, the two registered by name beside it and
+--- the handled set equal.
 local UNIT_EVENTS = {
 	"UNIT_HEALTH",
 	"UNIT_MAXHEALTH",
@@ -17,12 +18,6 @@ local UNIT_EVENTS = {
 	"UNIT_PHASE",
 	"UNIT_FACTION",
 	"UNIT_FLAGS",
-}
-
---- Not unit-filtered, so registered once per frame rather than re-registered by the mirror.
-local GLOBAL_EVENTS = {
-	"PLAYER_TARGET_CHANGED",
-	"PLAYER_FLAGS_CHANGED",
 }
 
 local DISCONNECTED_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
@@ -252,16 +247,51 @@ end
 local TEMP_MAX_HEALTH_LOSS_CVAR = "showTempMaxHealthLoss"
 local showTempMaxHealthLoss = CVarCallbackRegistry:GetCVarValueBool(TEMP_MAX_HEALTH_LOSS_CVAR)
 
---- Both setters take secrets, so the values go straight in.
-function SpotlightsUnitFrameMixin:UpdateHealthValues()
+--- The scale both bars share, since an absorb is drawn against maximum health. The setters take secrets, so
+--- the value goes straight in.
+---
+--- A bar clamps its value to the range it has at the time, so whoever raises the range owes it the value
+--- again.
+function SpotlightsUnitFrameMixin:UpdateMaxHealth()
 	local unit = self.displayedUnit
 
 	if not unit then
 		return
 	end
 
-	self.healthBar:SetMinMaxValues(0, UnitHealthMax(unit))
+	local maxHealth = UnitHealthMax(unit)
+
+	self.healthBar:SetMinMaxValues(0, maxHealth)
+
+	if self.spotlightsAbsorbBar then
+		self.spotlightsAbsorbBar:SetMinMaxValues(0, maxHealth)
+	end
+end
+
+--- The hot path: `UNIT_HEALTH` is by far the most frequent event a spotlight hears, so anything that cannot
+--- change with the value itself belongs elsewhere.
+---
+--- Death is the exception, observable only through health: `UnitIsDead` flips with the value and no separate
+--- event announces it. Colour and fade follow it on the flip alone.
+function SpotlightsUnitFrameMixin:UpdateHealth()
+	local unit = self.displayedUnit
+
+	if not unit then
+		return
+	end
+
 	self.healthBar:SetValue(UnitHealth(unit))
+
+	local dead = UnitIsDead(unit)
+
+	if dead ~= self.spotlightsDead then
+		self.spotlightsDead = dead
+
+		self:UpdateHealthColor()
+		self:UpdateRangeAlpha()
+	end
+
+	self:UpdateHealthText()
 end
 
 --- Health colour, in priority order: a disconnected or dead unit is grey regardless of the setting,
@@ -295,6 +325,9 @@ function SpotlightsUnitFrameMixin:UpdateHealthColor()
 		local color = classFilename and RAID_CLASS_COLORS[classFilename]
 
 		if not color then
+			-- The class arrives with the rest of the unit's data, so the next health event asks again.
+			self.spotlightsDead = nil
+
 			return
 		end
 
@@ -379,29 +412,60 @@ local function HealthTextLayout(fontString, appearance)
 	fontString:SetJustifyH(JustifyForPoint(appearance.healthTextPoint))
 end
 
-function SpotlightsUnitFrameMixin:UpdateHealthText()
-	local unit = self.displayedUnit
+--- A text's class colour while its setting asks for one and the unit has one to give, else the static
+--- colour.
+---@param unit string?
+---@param useClassColor boolean
+---@param r number
+---@param g number
+---@param b number
+---@param a number
+---@return number r, number g, number b, number a
+local function TextColor(unit, useClassColor, r, g, b, a)
+	if useClassColor and unit then
+		local _, classFilename = UnitClass(unit)
+		local color = classFilename and RAID_CLASS_COLORS[classFilename]
+
+		if color then
+			return color.r, color.g, color.b, 1
+		end
+	end
+
+	return r, g, b, a
+end
+
+function SpotlightsUnitFrameMixin:UpdateHealthTextColor()
 	local appearance = Appearance()
 
-	if not unit or not appearance then
+	if not appearance then
+		return
+	end
+
+	self.healthText:SetVertexColor(TextColor(self.displayedUnit, appearance.healthTextUseClassColor,
+		appearance.healthTextColorR, appearance.healthTextColorG, appearance.healthTextColorB,
+		appearance.healthTextColorA))
+end
+
+--- Everything about the health text except the text, which follows every health event while this follows
+--- only a settings write.
+function SpotlightsUnitFrameMixin:UpdateHealthTextStyle()
+	local appearance = Appearance()
+
+	if not appearance then
 		return
 	end
 
 	HealthTextLayout(self.healthText, appearance)
 
-	local r, g, b, a = appearance.healthTextColorR, appearance.healthTextColorG, appearance.healthTextColorB,
-		appearance.healthTextColorA
-	if appearance.healthTextUseClassColor then
-		local _, classFilename = UnitClass(unit)
-		local color = classFilename and RAID_CLASS_COLORS[classFilename]
-		if color then
-			r, g, b, a = color.r, color.g, color.b, 1
-		end
-	end
-	self.healthText:SetVertexColor(r, g, b, a)
 	self.healthText:SetShown(appearance.healthTextEnabled)
+	self:UpdateHealthTextColor()
+end
 
-	if not appearance.healthTextEnabled then
+function SpotlightsUnitFrameMixin:UpdateHealthText()
+	local unit = self.displayedUnit
+	local appearance = Appearance()
+
+	if not unit or not appearance or not appearance.healthTextEnabled then
 		return
 	end
 
@@ -417,9 +481,7 @@ end
 --- The name's font, size, placement and colour -- everything about it except the text, which follows
 --- `UNIT_NAME_UPDATE` while the styling follows only a settings write.
 ---
---- Layout is shared with the preview through `Private.NameStyle`; only the colour is decided here. A
---- child with no unit keeps the static colour rather than guessing a class one. The name is not greyed
---- on disconnect: the health bar already says that, and grey on grey reads worse.
+--- Layout is shared with the preview through `Private.NameStyle`; only the colour is decided here.
 function SpotlightsUnitFrameMixin:UpdateNameStyle()
 	local appearance = Appearance()
 
@@ -432,22 +494,22 @@ function SpotlightsUnitFrameMixin:UpdateNameStyle()
 	-- After `ApplyLayout`, which decides visibility from `nameEnabled` alone. Hover-only is the term it
 	-- cannot know about.
 	self:UpdateNameVisibility()
+	self:UpdateNameColor()
+end
 
-	local r, g, b, a = appearance.nameColorR, appearance.nameColorG, appearance.nameColorB, appearance.nameColorA
-	local unit = self.displayedUnit
+--- A child with no unit keeps the static colour rather than guessing a class one. The name is not greyed
+--- on disconnect: the health bar already says that, and grey on grey reads worse.
+function SpotlightsUnitFrameMixin:UpdateNameColor()
+	local appearance = Appearance()
 
-	if appearance.nameUseClassColor and unit then
-		local _, classFilename = UnitClass(unit)
-		local color = classFilename and RAID_CLASS_COLORS[classFilename]
-
-		if color then
-			r, g, b, a = color.r, color.g, color.b, 1
-		end
+	if not appearance then
+		return
 	end
 
 	-- `SetVertexColor` rather than `SetTextColor`, matching Blizzard's own name updater: it colours a
 	-- FontString whose Text aspect may be secret, and the vertex colour is not that aspect.
-	self.name:SetVertexColor(r, g, b, a)
+	self.name:SetVertexColor(TextColor(self.displayedUnit, appearance.nameUseClassColor, appearance.nameColorR,
+		appearance.nameColorG, appearance.nameColorB, appearance.nameColorA))
 end
 
 --- Whether the name is drawn right now: the two toggles, and -- while hover-only is on -- whether the
@@ -489,15 +551,17 @@ end
 --- `UnitGetTotalAbsorbs` is always secret but never needs arithmetic: on the same 0..maxHealth scale as
 --- health, the secret goes straight into `SetValue`. That is why the incoming-heal overlay is out and
 --- this is in -- prediction needs derived widths, and a width is a number you must compute.
+---
+--- A hidden bar is left stale, which `UpdateTexture` makes good when it shows it.
 function SpotlightsUnitFrameMixin:UpdateAbsorb()
 	local unit = self.displayedUnit
 	local absorbBar = self.spotlightsAbsorbBar
+	local appearance = Appearance()
 
-	if not unit or not absorbBar then
+	if not unit or not absorbBar or not appearance or not appearance.showAbsorb then
 		return
 	end
 
-	absorbBar:SetMinMaxValues(0, UnitHealthMax(unit))
 	absorbBar:SetValue(UnitGetTotalAbsorbs(unit))
 end
 
@@ -516,6 +580,9 @@ end
 ---
 --- A frame with no unit is anchored at zero loss rather than skipped, since this is also what moves the
 --- bar in to meet the border, and a preview or a released child wears one too.
+---
+--- The anchors are left alone while the loss stands, as it does for nearly every event that asks.
+--- `UpdateBorder` clears the remembered loss, being what owns everything else they are derived from.
 function SpotlightsUnitFrameMixin:UpdateTempMaxHealthLoss()
 	local unit = self.displayedUnit
 	local lost = 0
@@ -524,6 +591,12 @@ function SpotlightsUnitFrameMixin:UpdateTempMaxHealthLoss()
 		-- Loss only, never gain, which is also why a negative clamps away to nothing.
 		lost = math.saturate(GetUnitTotalModifiedMaxHealthPercent(unit))
 	end
+
+	if lost == self.spotlightsLost then
+		return
+	end
+
+	self.spotlightsLost = lost
 
 	local borderSize = SolidBorderSize()
 
@@ -606,6 +679,7 @@ function SpotlightsUnitFrameMixin:UpdateTexture()
 
 	if self.spotlightsAbsorbBar then
 		self.spotlightsAbsorbBar:SetShown(appearance.showAbsorb)
+		self:UpdateAbsorb()
 	end
 
 	self:UpdateHealthColor()
@@ -672,54 +746,97 @@ function SpotlightsUnitFrameMixin:UpdateBorder()
 	self.background:SetPoint("TOPLEFT", self, "TOPLEFT", edge, -edge)
 	self.background:SetPoint("BOTTOMRIGHT", self, "BOTTOMRIGHT", -edge, edge)
 
+	self.spotlightsLost = nil
 	self:UpdateTempMaxHealthLoss()
 end
 
---- Everything a freshly assigned unit needs.
+--- Everything a freshly assigned unit needs. Not what only a settings write changes: fonts, anchors and
+--- textures are on the child from `SlotHeader.InitChild` onwards.
 function SpotlightsUnitFrameMixin:UpdateAll()
-	if not self.displayedUnit then
+	local unit = self.displayedUnit
+
+	if not unit then
 		return
 	end
 
-	self:UpdateHealthValues()
-	self:UpdateHealthColor()
+	local guid = UnitGUID(unit)
+
+	-- Never stored secret: `RefreshOccupant` compares it.
+	self.spotlightsGuid = not issecretvalue(guid) and guid or nil
+
+	-- Forgotten first, so `UpdateHealth` brings the colour and the fade along.
+	self.spotlightsDead = nil
+
+	self:UpdateMaxHealth()
+	self:UpdateHealth()
 	self:UpdateAbsorb()
 	self:UpdateTempMaxHealthLoss()
-	self:UpdateRangeAlpha()
 	self:UpdateName()
-	self:UpdateNameStyle()
-	self:UpdateHealthText()
+	self:UpdateNameColor()
+	self:UpdateHealthTextColor()
 	self:UpdateSelectionHighlight()
+end
+
+--- Catches the person behind a token changing while the token does not. A header scans nothing while the
+--- container hides it, so the `raid5` it still holds can be a different player by the time it is shown, and
+--- `OnUnitAttributeChanged` sees the same token written again.
+---
+--- An identity we may not read counts as changed, and a token naming nobody waits for someone to arrive.
+---@param force boolean
+function SpotlightsUnitFrameMixin:RefreshOccupant(force)
+	local unit = self.displayedUnit
+
+	if not unit then
+		return
+	end
+
+	local guid = UnitGUID(unit)
+	local secret = issecretvalue(guid)
+
+	if not secret and not guid then
+		self.spotlightsGuid = nil
+
+		return
+	end
+
+	if force or secret or guid ~= self.spotlightsGuid then
+		self:UpdateAll()
+
+		Private.Auras.Rescan(self)
+	end
+
+	Private.Auras.UpdateAssistability(self)
 end
 
 --- One entry per whitelisted event, and no default case.
 ---@type table<string, fun(frame: SpotlightsUnitFrame)>
 local EVENT_HANDLERS = {
-	-- Colour follows health because death is only observable through it: UnitIsDead flips with the
-	-- value and no separate event announces it.
 	UNIT_HEALTH = function(frame)
-		frame:UpdateHealthValues()
-		frame:UpdateHealthColor()
-		frame:UpdateHealthText()
-		frame:UpdateRangeAlpha()
+		frame:UpdateHealth()
 	end,
 
-	-- Absorbs share the health bar's scale, so a max-health change moves them too.
 	UNIT_MAXHEALTH = function(frame)
-		frame:UpdateHealthValues()
+		frame:UpdateMaxHealth()
+		frame:UpdateHealth()
 		frame:UpdateAbsorb()
 		frame:UpdateTempMaxHealthLoss()
-		frame:UpdateHealthText()
 	end,
 
 	UNIT_CONNECTION = function(frame)
-		frame:UpdateHealthValues()
+		frame:UpdateMaxHealth()
+		frame:UpdateHealth()
+		frame:UpdateAbsorb()
 		frame:UpdateHealthColor()
-		frame:UpdateHealthText()
+		frame:UpdateRangeAlpha()
 	end,
 
+	-- The unit's class can arrive with its name, so everything drawn in a class colour follows too -- as
+	-- `CompactUnitFrame_OnEvent` has it.
 	UNIT_NAME_UPDATE = function(frame)
 		frame:UpdateName()
+		frame:UpdateNameColor()
+		frame:UpdateHealthColor()
+		frame:UpdateHealthTextColor()
 	end,
 
 	UNIT_ABSORB_AMOUNT_CHANGED = function(frame)
@@ -786,12 +903,10 @@ function SpotlightsUnitFrameMixin:OnEnter()
 	UnitFrame_OnEnter(self)
 end
 
---- Registers the events that are not unit-filtered. Called once at child setup; the mirror handles
+--- Registers the one event that is not unit-filtered. Called once at child setup; the mirror handles
 --- the unit-filtered set, which has to be re-registered per unit.
 function SpotlightsUnitFrameMixin:RegisterGlobalEvents()
-	for i = 1, #GLOBAL_EVENTS do
-		self:RegisterEvent(GLOBAL_EVENTS[i])
-	end
+	self:RegisterEvent("PLAYER_TARGET_CHANGED")
 end
 
 --- Creates the bar `UpdateAbsorb` drives, once per child from `InitChild`. The one region the template
@@ -862,6 +977,8 @@ function SpotlightsUnitFrameMixin:OnUnitAttributeChanged(value)
 			self:UnregisterEvent(UNIT_EVENTS[i])
 		end
 
+		self:UnregisterEvent("PLAYER_FLAGS_CHANGED")
+
 		return
 	end
 
@@ -869,8 +986,40 @@ function SpotlightsUnitFrameMixin:OnUnitAttributeChanged(value)
 		self:RegisterUnitEvent(UNIT_EVENTS[i], value)
 	end
 
+	-- The player as well, being the other side of `UnitCanAssist`.
+	self:RegisterUnitEvent("PLAYER_FLAGS_CHANGED", value, "player")
+
 	self:UpdateAll()
 end
+
+--- Whether the next occupant pass takes every unit as changed. Set by a loading screen, across which units
+--- can have moved on without an event reaching us.
+local refreshAll = false
+
+--- No combat guard: the roster changes mid-fight too, and nothing here is a protected call.
+local function RefreshOccupants()
+	local force = refreshAll
+
+	refreshAll = false
+
+	Private.SlotHeader.ForEachChild(function(child)
+		child:RefreshOccupant(force)
+	end)
+end
+
+Private.Events.RegisterHandler(Private.Enum.DeferralKey.Occupants, RefreshOccupants)
+
+-- Requested rather than run inline, for `Init.lua`'s taint reason and because the headers hear the same
+-- event and may not have reassigned their units yet.
+Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", function()
+	Private.Events.Request(Private.Enum.DeferralKey.Occupants)
+end)
+
+Private.Events.RegisterEvent("PLAYER_ENTERING_WORLD", function()
+	refreshAll = true
+
+	Private.Events.Request(Private.Enum.DeferralKey.Occupants)
+end)
 
 CVarCallbackRegistry:RegisterCallback(TEMP_MAX_HEALTH_LOSS_CVAR, function(_, value)
 	-- Blizzard's own conversion (`CvarUtil.lua:160-163`), not `not not value`: CVAR_UPDATE carries

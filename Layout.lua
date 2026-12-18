@@ -141,12 +141,19 @@ end
 --- taint-adjacent part of a geometry update.
 local applied = { width = 0, height = 0 }
 
---- Re-anchors and resizes one header. Out of combat only.
+--- Where each header was last put, so a pass that moves nothing touches nothing.
+---@type table<Frame, { point: AnchorPoint, x: number, y: number, width: number, height: number }>
+local placed = {}
+
+--- Re-anchors and resizes one header, if either changed. Out of combat only.
 ---
 --- **The Hide/Show dance is a hard requirement.** Every attribute write on a *visible* header synchronously
 --- runs SecureGroupHeader_Update, which re-anchors children with SetPoint and without ClearAllPoints first
 --- (SecureGroupHeaders.lua:202-211), so a child accumulates anchors and the grid cascades diagonally until
 --- a /reload. Hiding first means the update does not run.
+---
+--- It is also why an unchanged header is skipped outright: the show scans the whole roster, and hiding the
+--- child makes every aura container under it drop its auras and parse them all again.
 ---
 --- The previous shown state is restored rather than assumed: Registry.Refresh has already decided which
 --- headers are visible, and geometry runs after it in DeferralOrder.
@@ -155,22 +162,30 @@ local applied = { width = 0, height = 0 }
 ---@param count integer
 ---@param config SpotlightsLayoutConfig
 local function PlaceHeader(header, index, count, config)
+	local point = Private.Layout.AnchorPoint(config)
+	local x, y = Private.Layout.OffsetOf(index, count, config)
+	local width, height = config.frameWidth, config.frameHeight
+	local last = placed[header]
+
+	if last and last.point == point and last.x == x and last.y == y and last.width == width
+		and last.height == height then
+		return
+	end
+
 	local wasShown = header:IsShown()
 
 	header:Hide()
 
-	Private.SlotHeader.ApplySize(header, config.frameWidth, config.frameHeight)
+	Private.SlotHeader.ApplySize(header, width, height)
 
 	header:ClearAllPoints()
-
-	local point = Private.Layout.AnchorPoint(config)
-	local x, y = Private.Layout.OffsetOf(index, count, config)
-
 	header:SetPoint(point, Private.Container.Get(), point, x, y)
 
 	if wasShown then
 		header:Show()
 	end
+
+	placed[header] = { point = point, x = x, y = y, width = width, height = height }
 end
 
 --- Anchors and sizes every header, and resizes the children that already exist. Out of combat only, and
@@ -190,6 +205,14 @@ local function ApplyGeometry()
 	-- created later, so existing ones are resized by the pass below, which reads this.
 	Private.FrameConfig.Get(config.frameWidth, config.frameHeight)
 
+	-- Before the headers, each of which takes its own size from its child's as it is shown again.
+	if applied.width ~= config.frameWidth or applied.height ~= config.frameHeight then
+		applied.width = config.frameWidth
+		applied.height = config.frameHeight
+
+		Private.SlotHeader.ForEachChild(Private.SlotHeader.ApplyChildConfig)
+	end
+
 	-- The pool, which outlasts the configured count: removed slots leave retired headers behind.
 	local pool = Private.SlotHeader.Count()
 	local count = #Private.Registry.GetSlots()
@@ -202,15 +225,6 @@ local function ApplyGeometry()
 		local header = Private.SlotHeader.Get(i) --[[@as Frame]]
 
 		PlaceHeader(header, i, count, config)
-	end
-
-	-- Only when the size moved: geometry is requested on every roster event and zone change, while
-	-- re-anchoring a header already moves its child with it.
-	if applied.width ~= config.frameWidth or applied.height ~= config.frameHeight then
-		applied.width = config.frameWidth
-		applied.height = config.frameHeight
-
-		Private.SlotHeader.ForEachChild(Private.SlotHeader.ApplyChildConfig)
 	end
 end
 

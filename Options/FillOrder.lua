@@ -279,6 +279,9 @@ local CAPTION_RESERVE = 28 + 6
 --- chrome costs -- better a cramped pane than a negative height Blizzard errors on.
 local MIN_SCROLL_HEIGHT = 80
 
+--- Seconds between repaints while the group is changing.
+local REFRESH_INTERVAL = 1
+
 ---@param page Frame
 ---@return SpotlightsNode
 function Private.FillOrder.Build(page)
@@ -350,16 +353,20 @@ function Private.FillOrder.Build(page)
 	local scrollHeight = math.max(page:GetHeight() - HEADING_RESERVE - CAPTION_RESERVE, MIN_SCROLL_HEIGHT)
 	local scrollPane = Private.Node.ScrollPane(page, canvas, scrollHeight)
 
+	--- The pane reads the *configured* slot count, which can shrink on its own -- `ClearOnLeave` wipes
+	--- it when the group changes kind -- so this is the second tab (after the roster list) that goes stale
+	--- without the user touching anything. Guarded and throttled as that one is.
+	local Repaint = Private.Events.Throttled(REFRESH_INTERVAL, Private.Options.Refresh)
+
+	Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", function()
+		if page:IsVisible() then
+			Repaint()
+		end
+	end)
+
 	return Private.Node.Column(page, {
 		Private.Controls.SubHeading(page, L.FillOrderHeading),
 		scrollPane,
 		Private.Controls.Paragraph(page, Caption),
 	})
 end
-
---- The pane reads the *configured* slot count, which can shrink on its own -- `ClearOnLeave` wipes
---- it when the group changes kind -- so this is the second tab (after the roster list) that goes stale
---- without the user touching anything.
-Private.Events.RegisterEvent("GROUP_ROSTER_UPDATE", function()
-	Private.Options.Refresh()
-end)
