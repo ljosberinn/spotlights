@@ -275,6 +275,7 @@
 ---@field square SpotlightsAuraSquareConfig
 ---@field text SpotlightsAuraTextConfig
 ---@field frameColor SpotlightsAuraFrameColorConfig
+---@field frameGlow SpotlightsAuraFrameGlowConfig
 
 --- What every aura display shares, and the half of it that costs nothing to change.
 ---
@@ -416,6 +417,16 @@
 ---@field g number
 ---@field b number
 
+--- Dashes running around the whole spotlight while the aura is up.
+---
+--- `r`/`g`/`b` are build-time, like the tint's: the dashes are textures below the aura button. `alpha` is
+--- the anchor's and stays live. `point`, `x`, `y` and the border fields are stored for `SetSetting`'s sake
+--- and offered nowhere: the shipped `CENTER` with no offset is what makes the anchor the spotlight's rect.
+---@class SpotlightsAuraFrameGlowConfig : SpotlightsAuraDisplayConfig
+---@field r number
+---@field g number
+---@field b number
+
 --- Where the grid sits, how big it is drawn and what it stacks against. A corner-relative anchor,
 --- never raw coordinates.
 ---
@@ -505,6 +516,7 @@
 ---@field spotlightsAuras table<string, table<string, SpotlightsAuraDisplay>>? feature key -> display key -> display, built lazily
 ---@field spotlightsClickCasts table<string, string>? the click-cast attributes this child currently holds, so a removed binding can be cleared from the name it actually took
 ---@field spotlightsKeyProxy SpotlightsClickCastProxy? the button a key binding's click lands on, so press can be had without firing every mouse click twice
+---@field OnEnter fun(self: SpotlightsUnitFrame)
 ---@field OnEvent fun(self: SpotlightsUnitFrame, event: string)
 ---@field OnUnitAttributeChanged fun(self: SpotlightsUnitFrame, value: string?)
 ---@field UpdateAll fun(self: SpotlightsUnitFrame)
@@ -579,6 +591,17 @@
 ---@field swipe Cooldown?
 ---@field text FontString?
 ---@field border SpotlightsAuraBorder?
+---@field glow SpotlightsAuraFrameGlow?
+---@field glowWidth number? the size the glow's texcoords were last written for
+---@field glowHeight number?
+
+--- A `Frame` from `SpotlightsAuraFrameGlowTemplate`, whose parentKeys the annotations do not know.
+---@class SpotlightsAuraFrameGlow : Frame
+---@field Top Texture
+---@field Right Texture
+---@field Bottom Texture
+---@field Left Texture
+---@field Animation AnimationGroup
 
 --- A `Frame` inheriting `BackdropTemplate`, which the annotations model as two unrelated types
 --- rather than as a frame that gained two methods. Declared here so a border can be both hidden and
@@ -966,12 +989,12 @@ StaticPopup_Show = nil
 ---@type fun(editBox: EditBox)
 StaticPopup_StandardNonEmptyTextHandler = nil
 
---- Wired by the unit frame template's `OnEnter`, which is what puts the unit in the tooltip. Referenced
---- from XML only, so the LSP never sees a call site.
+--- What puts the unit in the tooltip, called by `SpotlightsUnitFrameMixin:OnEnter` once it has a unit to
+--- put there.
 ---@type fun(self: Button)
 UnitFrame_OnEnter = nil
 
---- The `OnLeave` half of the pair above, likewise XML-only.
+--- The `OnLeave` half of the pair above, wired by the template and so referenced from XML only.
 ---@type fun(self: Button)
 UnitFrame_OnLeave = nil
 
