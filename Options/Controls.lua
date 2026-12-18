@@ -53,6 +53,10 @@ local BOX_HEIGHT = ROW_HEIGHT - 6
 --- empty field rather than as a value.
 local BOX_WIDTH = 56
 
+--- Twenty of the menu's 20px rows. A menu clamps to the screen but never scrolls unless told to, so
+--- without a cap a long media list runs off the edge and its tail cannot be picked.
+local MAX_MENU_HEIGHT = 400
+
 --- What a slider keeps back for its own value box. `MinimalSliderWithSteppersTemplate` reports a width
 --- that does not contain its value: `RightText` is anchored `LEFT` to the *inner* slider's `RIGHT` at
 --- x=25, and that inner slider is itself inset 19 from the frame's right edge (`MinimalSlider.xml`), so
@@ -428,6 +432,8 @@ function Private.Controls.Dropdown(parent, label, choices, get, set, labelWidth,
 	-- open time rather than tracked.
 	dropdown:SetupMenu(function(_, rootDescription)
 		local current = type(choices) == "function" and choices() or choices
+
+		rootDescription:SetScrollMode(MAX_MENU_HEIGHT)
 
 		-- Only while nothing is selected: it is a name for the empty state rather than a choice. Disabled
 		-- and still selected, because `MenuUtil.GetSelections` does not test `IsEnabled`, so the entry

@@ -18,3 +18,4 @@ v1.2.2
 - spotlights no longer keep the previous player's name after the group changed while the grid was hidden
 - spotlights growing from the center no longer sit off-center after a resize until the next roster change
 - a name or health text font provided by another addon is now applied as soon as that addon loads it
+- dropdowns with many entries, such as bar textures, borders and fonts, now scroll instead of running off the screen
