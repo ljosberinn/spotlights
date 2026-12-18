@@ -1,4 +1,4 @@
-## Interface: 120107
+## Interface: 120107, 120200, 120205, 120207, 16001
 ## Title: Spotlights
 ## DefaultState: Enabled
 ## SavedVariables: SpotlightsSaved
