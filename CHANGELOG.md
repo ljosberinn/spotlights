@@ -10,7 +10,3 @@ v1.3
 - spotlights growing from the center no longer sit off-center after a resize until the next roster change
 - a name or health text font provided by another addon is now applied as soon as that addon loads it
 - dropdowns with many entries, such as bar textures, borders and fonts, now scroll
-
-# Unreviewed
-
-- click casts with a modifier work on 12.2 again if you moved Target or Open Menu to another mouse button
