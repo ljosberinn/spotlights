@@ -68,6 +68,13 @@ local function IsUsableSuffix(suffix)
 	return suffix ~= "" and string.sub(suffix, 1, 1) ~= "-"
 end
 
+local build = select(4, GetBuildInfo())
+
+--- Whether `SecureUnitButton_OnClick` resolves a modified click nothing is bound to as if no modifier were
+--- held: from 12.2 on Retail and 1.60.2 on Forever, whose build numbers sit below every other client's but
+--- Classic Era's. By build because the function offers nothing to detect it by.
+local FALLS_BACK_TO_UNMODIFIED = build >= 120200 or (build >= 16002 and build < 20000)
+
 --- The attribute prefix and suffix a mouse binding occupies **right now**.
 ---
 --- The suffix follows the interaction rewrite rather than the pressed button, so a binding made while
@@ -77,9 +84,13 @@ end
 ---@return string prefix, string suffix
 local function Attribute(binding)
 	local button = binding.button
+	local bindingType = C_ClickBindings.GetBindingType(button, binding.modifiers)
 
-	if C_ClickBindings.GetBindingType(button, binding.modifiers) == Enum.ClickBindingType.Interaction then
+	if bindingType == Enum.ClickBindingType.Interaction then
 		button = C_ClickBindings.GetEffectiveInteractionButton(button, binding.modifiers)
+	elseif FALLS_BACK_TO_UNMODIFIED and bindingType == Enum.ClickBindingType.None and binding.modifiers ~= 0 then
+		-- Documented as never nil, but the client's own fallback checks.
+		button = C_ClickBindings.GetEffectiveInteractionButton(button, 0) or button
 	end
 
 	return binding.prefix, SecureButton_GetButtonSuffix(button)
